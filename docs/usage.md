@@ -398,7 +398,7 @@ If you have an existing DIA-NN GUI (workstation) run and want to reproduce its r
 | `--smart-profiling`                                                                                                     | Pass via `--extra_args '--smart-profiling'`.                                                                                                                                                                                                                                                                                                |
 | `--peak-center`                                                                                                         | Pass via `--extra_args '--peak-center'`.                                                                                                                                                                                                                                                                                                    |
 | `--no-ifs-removal`                                                                                                      | Set automatically for DIA-NN < 2.3 (removed upstream in 2.3+).                                                                                                                                                                                                                                                                              |
-| `--qvalue 0.01`                                                                                                         | DIA-NN default; `protein_level_fdr_cutoff: 0.01` controls pmultiqc filtering.                                                                                                                                                                                                                                                               |
+| `--qvalue 0.01`                                                                                                         | `precursor_qvalue: 0.01` (default is 0.01 for DIA-NN < 2.5 and 0.05 for 2.5+); `matrix_qvalue` / `matrix_spec_q` filter the matrices.                                                                                                                                                                                                       |
 | `--matrices`, `--out`, `--out-lib`, `--gen-spec-lib`, `--lib`, `--threads`, `--verbose`, `--temp`, `--f`, `--use-quant` | Managed by the pipeline. Do not pass them.                                                                                                                                                                                                                                                                                                  |
 | `--strip-unknown-mods` (predict modifications the DL predictor does not recognise)                                      | Set `strip_unknown_mods: true`. Forces DIA-NN to predict spectra/RTs/IMs for declared modifications its predictor does not recognise. Without it, in-silico library generation silently _skips_ those precursors (log: `skipping N precursors, unrecognised modifications`), so they never enter the library and are never identified.      |
 
@@ -481,6 +481,14 @@ nextflow run bigbio/quantmsdiann \
     ...
 ```
 
+For example, a semi-specific search (only one peptide terminus must match the enzyme rule) is enabled with DIA-NN's `--semi`, which takes effect when the in-silico library digests the FASTA. On the command line use `--extra_args '--semi'`; in a `-params-file`:
+
+```yaml
+extra_args: "--semi"
+```
+
+A semi-specific library is much larger than a fully specific one, so expect longer library generation and search times.
+
 Flags that conflict with a specific step are **automatically stripped** with a warning. Each module maintains its own block list of managed flags. The table below summarises the key blocked flags per step:
 
 | Step                        | Key blocked flags (managed by pipeline)                                                                                                                                                                                                                                          |
@@ -522,7 +530,7 @@ The pipeline supports multiple DIA-NN versions via built-in Nextflow profiles. E
 
 - **QuantUMS** (`--quantums`): Requires >= 1.9.2. The `--direct-quant` flag is automatically skipped for DIA-NN 1.8.x where direct quantification is the only mode.
 - **DDA mode** (`--dda`): Requires >= 2.3.2. The pipeline will error if enabled with an older version.
-- **InfinDIA** (`--enable_infin_dia`): Requires >= 2.3.0.
+- **InfinDIA** (`--enable_infin_dia`): Requires >= 2.3.0. DIA-NN pre-searches all MS files against the FASTA (`--pre-search`), and the resulting empirical library replaces the in-silico predicted library. DIA-NN holds the whole FASTA in memory during the pre-search, so very large databases need more memory than the 72 GB first requested for `INFIN_DIA_PRESEARCH`; with a 12.4-million-protein gut metagenome catalogue and 21 runs, the pre-search used 256 GB on 64 CPUs.
 
 Usage:
 
@@ -760,6 +768,23 @@ For full verbose output of all intermediate files (useful for debugging), use th
 ```bash
 nextflow run bigbio/quantmsdiann -profile verbose_modules,docker ...
 ```
+
+### Exporting decoys
+
+By default the DIA-NN main report (`quant_tables/diann_report.parquet`) contains target precursors only. To keep the decoys as well, for example to estimate an FDR across several datasets, set `--report_decoys true` (DIA-NN 2.0 or later). The final DIA-NN step then runs with `--report-decoys`, and decoy rows are marked `Decoy = 1` in the report.
+
+```bash
+nextflow run bigbio/quantmsdiann \
+    --input 'experiment.sdrf.tsv' \
+    --database 'proteins.fasta' \
+    --report_decoys true \
+    --outdir './results' \
+    -profile docker
+```
+
+- The report becomes larger, since it also holds the decoy rows.
+- The MSstats input and the pmultiqc report drop decoy rows, so they are the same with or without this option. The protein and precursor matrices are targets only.
+- When reading the report yourself, filter on `Decoy == 0` to get the targets.
 
 ## QPX Export (Experimental, 2.1.0)
 
